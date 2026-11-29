@@ -1,4 +1,6 @@
-import type { GPU } from 'ygg-engine';
+import {
+  BLEND_PREMULTIPLIED, FULLSCREEN_VS, type GPU, HASH, LINEAR_CLAMP, createShader, createTarget, pixelsToDataURL, readPixels,
+} from 'ygg-engine/gpu';
 import worldSrc from './shaders/world.wgsl?raw';
 import edgesSrc from './shaders/edges.wgsl?raw';
 import actorsSrc from './shaders/actors.wgsl?raw';
@@ -52,17 +54,11 @@ export function createGameRenderer(gpu: GPU): GameRenderer {
   const actorData = new Float32Array(12);
   const compData = new Float32Array(8);
 
-  const mod = (label: string, code: string) => {
-    const m = device.createShaderModule({ label, code });
-    void m.getCompilationInfo().then(info => {
-      for (const msg of info.messages) if (msg.type === 'error') console.error(`[galewing] ${label}.wgsl:${msg.lineNum}:${msg.linePos} ${msg.message}`);
-    });
-    return m;
-  };
+  const mod = (label: string, code: string) => createShader(device, code, `${label}.wgsl`, 'galewing');
   const worldMod = mod('world', worldSrc);
   const edgesMod = mod('edges', edgesSrc);
   const actorMod = mod('actors', actorsSrc);
-  const compMod = mod('composite', compSrc);
+  const compMod = mod('composite', FULLSCREEN_VS + HASH + compSrc);
 
   const worldPipe = device.createRenderPipeline({
     label: 'world', layout: 'auto',
@@ -74,10 +70,6 @@ export function createGameRenderer(gpu: GPU): GameRenderer {
     vertex: { module: edgesMod, entryPoint: 'vs' },
     fragment: { module: edgesMod, entryPoint: 'fs', targets: [{ format: F16 }] },
   });
-  const premult: GPUBlendState = {
-    color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-  };
   const actorPipe = device.createRenderPipeline({
     label: 'actors', layout: 'auto',
     vertex: {
@@ -87,7 +79,7 @@ export function createGameRenderer(gpu: GPU): GameRenderer {
         attributes: [0, 1, 2, 3].map(i => ({ shaderLocation: i, offset: i * 16, format: 'float32x4' as GPUVertexFormat })),
       }],
     },
-    fragment: { module: actorMod, entryPoint: 'fs', targets: [{ format: F16, blend: premult }] },
+    fragment: { module: actorMod, entryPoint: 'fs', targets: [{ format: F16, blend: BLEND_PREMULTIPLIED }] },
   });
   const compPipes = new Map<GPUTextureFormat, GPURenderPipeline>();
   const compPipe = (fmt: GPUTextureFormat) => {
@@ -102,7 +94,7 @@ export function createGameRenderer(gpu: GPU): GameRenderer {
     }
     return p;
   };
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  const sampler = device.createSampler(LINEAR_CLAMP);
 
   const worldBG = device.createBindGroup({ layout: worldPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: worldBuf } }] });
   const actorBG = device.createBindGroup({ layout: actorPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: actorBuf } }] });
@@ -113,10 +105,7 @@ export function createGameRenderer(gpu: GPU): GameRenderer {
   let edgesBG!: GPUBindGroup;
   const compBGs = new Map<GPUTextureFormat, GPUBindGroup>();
 
-  const tex = (tw: number, th: number, fmt: GPUTextureFormat = F16) => device.createTexture({
-    size: [tw, th], format: fmt,
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
-  });
+  const tex = (tw: number, th: number, fmt: GPUTextureFormat = F16) => createTarget(device, tw, th, fmt);
 
   const self: GameRenderer = {
     worldScale: 0.75,
@@ -129,20 +118,9 @@ export function createGameRenderer(gpu: GPU): GameRenderer {
       const fmt: GPUTextureFormat = 'rgba8unorm';
       const target = tex(w, h, fmt);
       encode(f, target, fmt);
-      const bpr = Math.ceil((w * 4) / 256) * 256;
-      const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      const enc = device.createCommandEncoder();
-      enc.copyTextureToBuffer({ texture: target }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
-      device.queue.submit([enc.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const src = new Uint8Array(buf.getMappedRange());
-      const img = new ImageData(w, h);
-      for (let y = 0; y < h; y++) img.data.set(src.subarray(y * bpr, y * bpr + w * 4), y * w * 4);
-      buf.destroy(); target.destroy();
-      const c2 = document.createElement('canvas');
-      c2.width = w; c2.height = h;
-      c2.getContext('2d')!.putImageData(img, 0, 0);
-      return c2.toDataURL('image/png');
+      const px = await readPixels(device, target);
+      target.destroy();
+      return pixelsToDataURL(px);
     },
   };
 

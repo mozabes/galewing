@@ -1,4 +1,7 @@
-import { initWebGPU, createLoop } from 'ygg-engine';
+import { fitCanvas, initWebGPU, watchDevice } from 'ygg-engine/gpu';
+import { exposeDebug, isHeadless } from 'ygg-engine/headless';
+import { createFixedStep, createLoop } from 'ygg-engine/loop';
+import { createDynamicResolution } from 'ygg-engine/resolution';
 import { FW, FH, STEP, SUN_SCREEN, SUN_WORLD, TILT } from './config.js';
 import { Batch } from './batch.js';
 import { Audio } from './audio.js';
@@ -11,14 +14,8 @@ import { spawnArk } from './boss.js';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const params = new URLSearchParams(location.search);
-const headless = navigator.webdriver;
-const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
-
-function resize() {
-  const w = Math.max(1, Math.floor(canvas.clientWidth * DPR));
-  const h = Math.max(1, Math.floor(canvas.clientHeight * DPR));
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-}
+const headless = isHeadless();
+const resize = fitCanvas(canvas, { maxDpr: 1.5 });
 resize();
 
 let gpu;
@@ -28,8 +25,7 @@ try {
   document.getElementById('nogpu')!.classList.add('show');
   throw err;
 }
-gpu.device.lost.then(info => console.error('[galewing] device lost:', info.reason, info.message));
-gpu.device.addEventListener('uncapturederror', e => console.error('[galewing] gpu error:', (e as GPUUncapturedErrorEvent).error.message));
+watchDevice(gpu, 'galewing');
 
 const renderer = createGameRenderer(gpu);
 const audio = new Audio();
@@ -165,23 +161,17 @@ function viewHalf(): [number, number] {
 // ─── Quality / dynamic resolution ────────────────────────────
 
 const pinned = params.get('scale');
-let frameAvg = 1 / 60;
+const res = createDynamicResolution({ scale: renderer.worldScale, min: 0.4, max: 1, fastFrame: 1 / 63, additive: true, down: 0.08, up: 0.04 });
+const QUALITY_SCALE = { high: 1, medium: 0.7, low: 0.5 } as const;
 function applyQuality() {
-  if (pinned) { renderer.worldScale = Number(pinned); return; }
-  if (settings.quality === 'high') renderer.worldScale = 1;
-  if (settings.quality === 'medium') renderer.worldScale = 0.7;
-  if (settings.quality === 'low') renderer.worldScale = 0.5;
+  if (pinned) res.pin(Number(pinned));
+  else if (settings.quality !== 'auto') res.pin(QUALITY_SCALE[settings.quality]);
+  else res.auto = !headless;
+  renderer.worldScale = res.scale;
 }
 applyQuality();
-let dynTimer = 0;
 function dynamicRes(dt: number) {
-  if (pinned || settings.quality !== 'auto' || headless) return;
-  frameAvg += (dt - frameAvg) * 0.05;
-  dynTimer += dt;
-  if (dynTimer < 0.5) return;
-  dynTimer = 0;
-  if (frameAvg > 1 / 50 && renderer.worldScale > 0.4) renderer.worldScale = Math.max(0.4, renderer.worldScale - 0.08);
-  else if (frameAvg < 1 / 63 && renderer.worldScale < 1) renderer.worldScale = Math.min(1, renderer.worldScale + 0.04);
+  if (res.update(dt)) renderer.worldScale = res.scale;
 }
 
 function frameInput(time: number): FrameInput {
@@ -206,7 +196,7 @@ function frameInput(time: number): FrameInput {
 
 // ─── Loop ─────────────────────────────────────────────────────
 
-let acc = 0;
+const sim = createFixedStep(STEP, 5);
 let lastPf = '';
 const loop = createLoop();
 loop.tick.add((dt, elapsed) => {
@@ -226,12 +216,10 @@ loop.tick.add((dt, elapsed) => {
   if (!ui.menuOpen && c.pause && game.state === 'play') showPause();
   if (game.state === 'play' && !game.paused && document.hidden) showPause();
 
-  acc = Math.min(acc + dt, STEP * 5);
-  while (acc >= STEP) {
+  sim.advance(dt, () => {
     game.step(c);
     c.bomb = false;
-    acc -= STEP;
-  }
+  });
   game.draw(batch);
   ui.update(dt, game, input.padName);
   renderer.render(frameInput(elapsed), !headless);
@@ -242,7 +230,7 @@ showTitle();
 window.addEventListener('blur', () => { if (game.state === 'play' && !game.paused) showPause(); });
 
 // Debug / headless hooks.
-(window as unknown as Record<string, unknown>).__gale = {
+exposeDebug('__gale', {
   game, renderer, input,
   start,
   spawnArk: () => spawnArk(game),
@@ -261,4 +249,4 @@ window.addEventListener('blur', () => { if (game.state === 'play' && !game.pause
     return (performance.now() - t0) / n;
   },
   capture: () => { game.draw(batch); return renderer.capture(frameInput(game.realT)); },
-};
+});

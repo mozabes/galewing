@@ -1,5 +1,6 @@
 // Final composite: outlined world (upsampled), actors over it inside the
 // playfield, a painted frame around the playfield, wind streaks, flash and fade.
+// Prepended with ygg-engine's FULLSCREEN_VS (vs, VO) and HASH (hash21, vnoise).
 
 struct C {
   res:   vec4f, // w, h, time, flash
@@ -10,26 +11,6 @@ struct C {
 @group(0) @binding(1) var worldT: texture_2d<f32>;
 @group(0) @binding(2) var actorT: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> U: C;
-
-struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
-
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
-  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  var o: VO;
-  o.pos = vec4f(p[i], 0.0, 1.0);
-  o.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
-  return o;
-}
-
-fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453); }
-
-fn vnoise(p: vec2f) -> f32 {
-  let i = floor(p);
-  let f = p - i;
-  let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), u.x),
-             mix(hash(i + vec2f(0.0, 1.0)), hash(i + vec2f(1.0, 1.0)), u.x), u.y);
-}
 
 @fragment fn fs(in: VO) -> @location(0) vec4f {
   let t = U.res.z;
@@ -70,7 +51,7 @@ fn vnoise(p: vec2f) -> f32 {
 
   // vignette and paper grain
   col *= 1.0 - dot(ndc * vec2f(0.5, 0.7), ndc * vec2f(0.5, 0.7)) * 0.35;
-  col += (hash(in.pos.xy + fract(t) * 91.0) - 0.5) * (3.0 / 255.0);
+  col += (hash21(in.pos.xy + fract(t) * 91.0) - 0.5) * (3.0 / 255.0);
   col = mix(col, vec3f(0.08, 0.07, 0.1), U.pf.z);
   return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }

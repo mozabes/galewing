@@ -1,5 +1,8 @@
 // Synthesized sound: SFX bank and a tiny lookahead sequencer playing two songs
-// (a breezy stage theme and a driving boss theme). No audio assets.
+// (a breezy stage theme and a driving boss theme). No audio assets. Context,
+// buses, noise and the tone/noise primitives come from ygg-engine/audio.
+
+import { createSynth } from 'ygg-engine/audio';
 
 type Song = 'stage' | 'boss' | 'clear';
 
@@ -69,11 +72,20 @@ const SONGS: Record<Song, SongDef> = {
 };
 
 export class Audio {
-  private ctx: AudioContext | null = null;
-  private sfxBus!: GainNode;
-  private musicBus!: GainNode;
-  private noise!: AudioBuffer;
-  private last = new Map<string, number>();
+  private synth = createSynth({
+    buses: { sfx: 0.7 * 0.6, music: 0.6 * 0.5 },
+    onUnlock: (ctx) => {
+      // a little echo on the music makes the square waves sit back
+      this.delay = ctx.createDelay(1);
+      this.delay.delayTime.value = 0.36;
+      const fb = ctx.createGain(); fb.gain.value = 0.28;
+      const wet = ctx.createGain(); wet.gain.value = 0.25;
+      this.delay.connect(fb).connect(this.delay);
+      this.delay.connect(wet).connect(this.synth.bus('music'));
+      this.setVolumes(this.musicVol, this.sfxVol);
+      this.timer = window.setInterval(() => this.schedule(), 25);
+    },
+  });
   private song: SongDef | null = null;
   private songName: Song | null = null;
   private step = 0;
@@ -83,38 +95,15 @@ export class Audio {
   musicVol = 0.6;
   sfxVol = 0.7;
 
-  unlock() {
-    if (this.ctx) { void this.ctx.resume(); return; }
-    try {
-      const ctx = new AudioContext();
-      this.ctx = ctx;
-      const comp = ctx.createDynamicsCompressor();
-      comp.connect(ctx.destination);
-      this.sfxBus = ctx.createGain();
-      this.musicBus = ctx.createGain();
-      this.sfxBus.connect(comp);
-      this.musicBus.connect(comp);
-      // a little echo on the music makes the square waves sit back
-      this.delay = ctx.createDelay(1);
-      this.delay.delayTime.value = 0.36;
-      const fb = ctx.createGain(); fb.gain.value = 0.28;
-      const wet = ctx.createGain(); wet.gain.value = 0.25;
-      this.delay.connect(fb).connect(this.delay);
-      this.delay.connect(wet).connect(this.musicBus);
-      const len = ctx.sampleRate;
-      this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-      const d = this.noise.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      this.setVolumes(this.musicVol, this.sfxVol);
-      this.timer = window.setInterval(() => this.schedule(), 25);
-    } catch { this.ctx = null; }
-  }
+  private get ctx() { return this.synth.context; }
+  private get musicBus() { return this.synth.bus('music'); }
+
+  unlock() { this.synth.unlock(); }
 
   setVolumes(music: number, sfx: number) {
     this.musicVol = music; this.sfxVol = sfx;
-    if (!this.ctx) return;
-    this.musicBus.gain.value = music * 0.5;
-    this.sfxBus.gain.value = sfx * 0.6;
+    this.synth.setBusGain('music', music * 0.5);
+    this.synth.setBusGain('sfx', sfx * 0.6);
   }
 
   play(name: Song | null) {
@@ -203,53 +192,17 @@ export class Audio {
     g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
     o.connect(g).connect(this.musicBus); o.start(t); o.stop(t + 0.22);
   }
-  private snare(t: number) { this.noiseHit(t, 'bandpass', 1800, 0.16, 0.14, this.musicBus); }
-  private hat(t: number, gain: number) { this.noiseHit(t, 'highpass', 7000, 0.04, gain, this.musicBus); }
-
-  private noiseHit(t: number, type: BiquadFilterType, f: number, dur: number, gain: number, bus: AudioNode) {
-    const ctx = this.ctx!;
-    const s = ctx.createBufferSource(); s.buffer = this.noise;
-    const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(fl).connect(g).connect(bus);
-    s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
-  }
+  private snare(t: number) { this.synth.noise('music', { filter: 'bandpass', f0: 1800, dur: 0.16, gain: 0.14, at: t }); }
+  private hat(t: number, gain: number) { this.synth.noise('music', { filter: 'highpass', f0: 7000, dur: 0.04, gain, at: t }); }
 
   // ─── SFX ────────────────────────────────────────────────────
 
-  private gate(name: string, gap: number) {
-    const ctx = this.ctx;
-    if (!ctx) return false;
-    const t = ctx.currentTime;
-    if (t - (this.last.get(name) ?? -1) < gap) return false;
-    this.last.set(name, t);
-    return true;
-  }
-
+  private gate(name: string, gap: number) { return this.synth.gate(name, gap); }
   private tone(type: OscillatorType, f0: number, f1: number, dur: number, gain: number) {
-    const ctx = this.ctx!;
-    const t = ctx.currentTime;
-    const o = ctx.createOscillator(); const g = ctx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(f0, t);
-    o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(this.sfxBus);
-    o.start(t); o.stop(t + dur + 0.02);
+    this.synth.tone('sfx', type, f0, f1, dur, gain);
   }
-
   private whoosh(f0: number, f1: number, dur: number, gain: number) {
-    const ctx = this.ctx!;
-    const t = ctx.currentTime;
-    const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(f0, t); lp.frequency.exponentialRampToValueAtTime(f1, t + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(lp).connect(g).connect(this.sfxBus);
-    s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+    this.synth.noise('sfx', { f0, f1, dur, gain, loop: true });
   }
 
   shot() { if (this.gate('shot', 0.075)) this.whoosh(5000, 1500, 0.05, 0.05); }
