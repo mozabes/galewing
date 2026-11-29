@@ -4,7 +4,7 @@ Vertical toon shmup with a storybook look. One full stage: "Windward Vale" (sea,
 village, river forest, highlands, sea of clouds), midboss THISTLEDOWN, boss ARK HALCYON.
 Raymarched toon world plus SDF actors. Chrome/Edge only (WebGPU).
 
-Lives at `~/Yggdrasil/Projects/ygg-games/galewing`, its own local git repo (no remote).
+Lives at `~/Yggdrasil/Projects/ygg-games/galewing`, private repo [mozabes/galewing](https://github.com/mozabes/galewing).
 
 ```bash
 npm install
