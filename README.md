@@ -6,6 +6,9 @@ Raymarched toon world plus SDF actors. Chrome/Edge only (WebGPU).
 
 Lives at `~/Yggdrasil/Projects/ygg-games/galewing`, private repo [mozabes/galewing](https://github.com/mozabes/galewing).
 
+Runs on [ygg-engine](../../ygg-engine) (`file:../../ygg-engine`): clone it beside `ygg-games/`
+and `npm run build` it first.
+
 ```bash
 npm install
 npm run dev        # http://localhost:5184 (also on the LAN)
