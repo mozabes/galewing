@@ -41,4 +41,4 @@ Headless helpers drive `window.__gale` against the running dev server
 `src/audio.ts` synth SFX and music, `src/shaders/` world/edges/actors/composite.
 See `../CLAUDE.md`.
 
-Live: https://mozabes.github.io/galewing/ (GitHub Pages, deployed by `.github/workflows/pages.yml`).
+Live: https://galewing.mikeobrien.io/ (GitHub Pages, deployed by `.github/workflows/pages.yml`).
