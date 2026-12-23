@@ -34,7 +34,7 @@ jobs:
         run: npm ci && npm run build
       - name: Build game
         working-directory: ygg-games/galewing
-        run: npm ci && npx vite build
+        run: npm ci && npx vite build --base ./
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
